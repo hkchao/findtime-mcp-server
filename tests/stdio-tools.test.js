@@ -460,3 +460,19 @@ test('convert_time keeps country hints aligned with their targets', async () => 
     assert.equal(calls.at(-1).url.searchParams.get('toCountryCodes'), expected);
   }
 });
+
+test('convert_time gives different retry steps for skipped and repeated local times', async () => {
+  for (const [error, date, time, guidance] of [
+    ['missing_local_time', '2027-03-14', '02:30', /outside the skipped/i],
+    ['ambiguous_local_time', '2027-11-07', '01:30', /which occurrence.*UTC/i]
+  ]) {
+    const calls = [];
+    const server = makeServer(calls, { fetchImpl: recordingFetch(calls, { status: 400, body: { error } }) });
+    const result = await callTool(server, 'convert_time', {
+      from: 'America/New_York', to: 'Europe/London', time, date
+    });
+    assert.equal(result.structuredContent.error.error, error);
+    assert.match(result.content[0].text, guidance);
+    assert.equal(calls.length, 1);
+  }
+});

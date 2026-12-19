@@ -158,14 +158,14 @@ function explainFailure(errorClass, { toolName, query, candidates, message, erro
         nextAction: searchNextAction(query, candidates)
       };
     case 'invalid_params':
-      if (toolName === 'convert_time' && errorCode === 'invalid input') {
+      if (toolName === 'convert_time' && ['invalid input', 'missing_local_time', 'ambiguous_local_time'].includes(errorCode)) {
+        let hint = 'Pass one time such as "09:00" and a date such as "tomorrow" or YYYY-MM-DD. Convert the endpoints of a range separately.';
+        if (errorCode === 'missing_local_time') hint = 'Choose another local time outside the skipped interval.';
+        if (errorCode === 'ambiguous_local_time') hint = 'Ask which occurrence was intended. Retry using UTC as the source and the corresponding UTC date and time.';
         return {
-          whatWentWrong: message || 'The conversion input is invalid.',
-          why: 'The date and time are local to the source location.',
-          nextAction: {
-            tool: toolName,
-            hint: 'Pass one time such as "09:00" and a date such as "tomorrow" or YYYY-MM-DD. Convert the endpoints of a range separately.'
-          }
+          whatWentWrong: message || errorCode,
+          why: 'The local date and time must identify one instant in the source timezone.',
+          nextAction: { tool: toolName, hint }
         };
       }
       return {
