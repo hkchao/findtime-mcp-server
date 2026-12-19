@@ -137,7 +137,7 @@ function classifyToolFailure({ toolName, args = {}, apiResponse = {}, payload = 
   return null;
 }
 
-function explainFailure(errorClass, { toolName, query, candidates, message } = {}) {
+function explainFailure(errorClass, { toolName, query, candidates, message, errorCode } = {}) {
   switch (errorClass) {
     case 'ambiguous_location':
       return {
@@ -158,6 +158,16 @@ function explainFailure(errorClass, { toolName, query, candidates, message } = {
         nextAction: searchNextAction(query, candidates)
       };
     case 'invalid_params':
+      if (toolName === 'convert_time' && errorCode === 'invalid input') {
+        return {
+          whatWentWrong: message || 'The conversion input is invalid.',
+          why: 'The date and time are local to the source location.',
+          nextAction: {
+            tool: toolName,
+            hint: 'Pass one time such as "09:00" and a date such as "tomorrow" or YYYY-MM-DD. Convert the endpoints of a range separately.'
+          }
+        };
+      }
       return {
         whatWentWrong: message || `${toolName} is missing required arguments.`,
         why: 'Structured tools need explicit fields; messy natural language belongs on answer_time_question.',
@@ -250,6 +260,7 @@ function buildActionablePayload({
     toolName,
     query,
     candidates,
+    errorCode: apiPayload?.error,
     message: thrownMessage || (apiPayload && apiPayload.message)
   });
 

@@ -314,7 +314,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'convert_time',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    description: 'Convert a source timezone local time into one or more target locations. Requires structured from, to, and time. Do not pass a whole sentence as from or to; use answer_time_question for vague prompts. If a city is unknown or ambiguous, call search_timezones and retry with a candidate suggestedQuery or countryCode instead of guessing. date may be ISO YYYY-MM-DD, or time may include a simple human date phrase such as "3pm Tuesday". When presenting results, copy localTime.weekday, localTime.date, localTime.time12h/time24h, timezone abbreviation, and UTC offset exactly from the tool output; do not recompute or shift day names during synthesis. Route vague or mixed-intent raw prompts to answer_time_question.',
+    description: 'Convert a source timezone local time into one or more target locations. Requires structured from, to, and time. Do not pass a whole sentence as from or to; use answer_time_question for vague prompts. If a city is unknown or ambiguous, call search_timezones and retry with a candidate suggestedQuery or countryCode instead of guessing. Use a source-local date such as YYYY-MM-DD or "next Friday", or include the day in time as "3pm Tuesday". When presenting results, copy localTime.weekday, localTime.date, localTime.time12h/time24h, timezone abbreviation, and UTC offset exactly from the tool output; do not recompute or shift day names during synthesis. Route vague or mixed-intent raw prompts to answer_time_question.',
     inputSchema: {
       type: 'object',
       required: ['from', 'to', 'time'],
@@ -328,29 +328,44 @@ const TOOL_DEFINITIONS = [
           description: 'Optional ISO country hint for the source location.'
         },
         to: stringOrStringArraySchema(
-          'One target or a list of targets. Arrays are joined with "|" before calling the API.'
+          'One target, an array of targets, or a pipe-separated list such as "Dubai|Lisbon".'
         ),
+        toCountryCode: {
+          type: 'string',
+          description: 'Optional ISO country hint for a single target.'
+        },
         toCountryCodes: stringOrStringArraySchema(
           'Optional ISO country hints aligned to the target list.'
         ),
         time: {
           type: 'string',
-          description: 'Source local time, such as "9:00 AM"; may include a simple human date phrase such as "3pm Tuesday".'
+          description: 'One source local time such as "09:00", "3pm Tuesday", noon, or midnight. Convert the endpoints of a range separately.'
         },
         date: {
           type: 'string',
-          description: 'Optional date context. Prefer ISO YYYY-MM-DD, but simple human values such as "Thursday", "tomorrow", or "next Friday" are accepted.'
+          description: 'Optional date in the source timezone. Prefer ISO YYYY-MM-DD, but simple human values such as "Thursday", "tomorrow", or "next Friday" are accepted.'
         }
       },
       additionalProperties: false
     },
     buildRequest(args) {
-      ensureRequired(args, ['from', 'to', 'time'], 'convert_time requires from, to, and time.');
+      const targets = Array.isArray(args.to) ? args.to : [args.to];
+      const nonempty = value => typeof value === 'string' && value.trim() !== '';
+      const validTargets = targets.length > 0 && targets.every(target =>
+        typeof target === 'string' && target.split('|').every(nonempty));
+      if (!nonempty(args.from) || !nonempty(args.time) || !validTargets) {
+        throw invalidParamsError('convert_time requires from, to, and time. Provide one source, at least one target and one local time such as "09:00".');
+      }
+      if (args.date != null && typeof args.date !== 'string') {
+        throw invalidParamsError('Pass a date as YYYY-MM-DD or a day such as "tomorrow".');
+      }
       const params = new URLSearchParams();
       setParam(params, 'from', args.from);
       setParam(params, 'fromCountryCode', args.fromCountryCode);
       setParam(params, 'to', args.to, { joinArraysWith: '|' });
-      setParam(params, 'toCountryCodes', args.toCountryCodes, { joinArraysWith: '|' });
+      const codes = args.toCountryCodes ?? args.toCountryCode;
+      // Empty positions keep later country hints attached to the correct target.
+      setParam(params, 'toCountryCodes', Array.isArray(codes) ? codes.join('|') : codes);
       setParam(params, 'time', args.time);
       setParam(params, 'date', args.date);
       return { path: '/time/convert', params };
