@@ -395,3 +395,84 @@ test('send_feedback on 401 or 403 is auth_failed and not retryable', async () =>
     assert.equal(sc.sent, false);
   }
 });
+
+test('convert_time rejects malformed fields before requesting a conversion', async () => {
+  const calls = [];
+  const server = makeServer(calls);
+  for (const invalid of [
+    { from: ['Tokyo'] }, { from: ' ' }, { time: undefined }, { time: ['09:00'] },
+    { to: [] }, { to: 'Dubai||Lisbon' }, { to: ' | ' }, { to: ['Dubai', ' '] }, { date: 20261219 }
+  ]) {
+    const result = await callTool(server, 'convert_time', {
+      from: 'New York', to: 'Dubai', time: '09:00', ...invalid
+    });
+    assert.equal(result.isError, true, JSON.stringify(invalid));
+    assert.equal(result.structuredContent.errorClass, 'invalid_params');
+    assert.equal(result.structuredContent.nextAction.tool, 'convert_time');
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('convert_time forwards source dates and ordered targets without interpreting the clock locally', async () => {
+  const calls = [];
+  const server = makeServer(calls);
+  for (const [time, date, to] of [
+    ['09:00', 'tomorrow', ['Dubai', 'Lisbon']],
+    ['3pm', 'next Friday', 'Dubai|Lisbon'],
+    ['noon', '2027-03-15', 'Dubai|Lisbon'],
+    ['3pm Tuesday', undefined, ['Dubai', 'Lisbon']]
+  ]) {
+    await callTool(server, 'convert_time', { from: 'New York', time, date, to });
+    const { pathname, searchParams } = calls.at(-1).url;
+    assert.equal(pathname, '/time/convert');
+    assert.equal(searchParams.get('from'), 'New York');
+    assert.equal(searchParams.get('to'), 'Dubai|Lisbon');
+    assert.equal(searchParams.get('time'), time);
+    assert.equal(searchParams.get('date'), date ?? null);
+  }
+});
+
+test('convert_time keeps the API error and explains how to retry an invalid clock or date', async () => {
+  const calls = [];
+  const body = { error: 'invalid input', message: 'Invalid source time' };
+  const server = makeServer(calls, { fetchImpl: recordingFetch(calls, { status: 400, body }) });
+  const result = await callTool(server, 'convert_time', {
+    from: 'New York', to: 'Dubai', time: '09:00-10:00', date: 'tomorrow'
+  });
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.structuredContent.error, body);
+  assert.equal(result.structuredContent.nextAction.tool, 'convert_time');
+  assert.match(result.content[0].text, /Invalid source time/);
+  assert.match(result.content[0].text, /09:00/);
+  assert.match(result.content[0].text, /YYYY-MM-DD/);
+  assert.match(result.content[0].text, /separately/);
+});
+
+test('convert_time keeps country hints aligned with their targets', async () => {
+  const calls = [];
+  const server = makeServer(calls);
+  for (const [args, expected] of [
+    [{ to: 'London', toCountryCode: 'CA' }, 'CA'],
+    [{ to: ['Dubai', 'London'], toCountryCodes: ['', 'CA'] }, '|CA'],
+    [{ to: 'Dubai|London', toCountryCodes: 'AE|CA' }, 'AE|CA']
+  ]) {
+    await callTool(server, 'convert_time', { from: 'New York', time: '09:00', ...args });
+    assert.equal(calls.at(-1).url.searchParams.get('toCountryCodes'), expected);
+  }
+});
+
+test('convert_time gives different retry steps for skipped and repeated local times', async () => {
+  for (const [error, date, time, guidance] of [
+    ['missing_local_time', '2027-03-14', '02:30', /outside the skipped/i],
+    ['ambiguous_local_time', '2027-11-07', '01:30', /which occurrence.*UTC/i]
+  ]) {
+    const calls = [];
+    const server = makeServer(calls, { fetchImpl: recordingFetch(calls, { status: 400, body: { error } }) });
+    const result = await callTool(server, 'convert_time', {
+      from: 'America/New_York', to: 'Europe/London', time, date
+    });
+    assert.equal(result.structuredContent.error.error, error);
+    assert.match(result.content[0].text, guidance);
+    assert.equal(calls.length, 1);
+  }
+});

@@ -137,7 +137,7 @@ function classifyToolFailure({ toolName, args = {}, apiResponse = {}, payload = 
   return null;
 }
 
-function explainFailure(errorClass, { toolName, query, candidates, message } = {}) {
+function explainFailure(errorClass, { toolName, query, candidates, message, errorCode } = {}) {
   switch (errorClass) {
     case 'ambiguous_location':
       return {
@@ -158,6 +158,16 @@ function explainFailure(errorClass, { toolName, query, candidates, message } = {
         nextAction: searchNextAction(query, candidates)
       };
     case 'invalid_params':
+      if (toolName === 'convert_time' && ['invalid input', 'missing_local_time', 'ambiguous_local_time'].includes(errorCode)) {
+        let hint = 'Pass one time such as "09:00" and a date such as "tomorrow" or YYYY-MM-DD. Convert the endpoints of a range separately.';
+        if (errorCode === 'missing_local_time') hint = 'Choose another local time outside the skipped interval.';
+        if (errorCode === 'ambiguous_local_time') hint = 'Ask which occurrence was intended. Retry using UTC as the source and the corresponding UTC date and time.';
+        return {
+          whatWentWrong: message || errorCode,
+          why: 'The local date and time must identify one instant in the source timezone.',
+          nextAction: { tool: toolName, hint }
+        };
+      }
       return {
         whatWentWrong: message || `${toolName} is missing required arguments.`,
         why: 'Structured tools need explicit fields; messy natural language belongs on answer_time_question.',
@@ -250,6 +260,7 @@ function buildActionablePayload({
     toolName,
     query,
     candidates,
+    errorCode: apiPayload?.error,
     message: thrownMessage || (apiPayload && apiPayload.message)
   });
 
